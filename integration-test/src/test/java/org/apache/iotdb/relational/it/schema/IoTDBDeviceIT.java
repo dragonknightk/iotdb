@@ -35,7 +35,9 @@ import org.junit.runner.RunWith;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -337,6 +339,51 @@ public class IoTDBDeviceIT {
       } catch (final Exception e) {
         assertEquals("701: Column 'time' is not an attribute or tag column", e.getMessage());
       }
+    }
+  }
+
+  @Test
+  public void testAsteriskInTagValueMatchedLiterally() throws SQLException {
+    // Issue 19423: "=" on a tag value must match only the device with exactly that value, so a
+    // "*" at the start or end of the value must not act as a wildcard
+    try (final Connection connection =
+            EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database wildcard_test");
+      statement.execute("use wildcard_test");
+      // The filters below only set "path", so they are not exact device lookups and are checked
+      // against the devices of every schema region
+      statement.execute(
+          "create table t(path STRING TAG, site STRING TAG, model STRING ATTRIBUTE, v DOUBLE FIELD)");
+      statement.execute(
+          "insert into t(time, path, site, v) values(1, 'demo.page.*', 's1', 1), (1, 'demo.page.a', 's1', 2), (1, 'demo.page.b', 's1', 3), (1, 'demo.a*b', 's1', 4), (1, 'demo.aXb', 's1', 5)");
+
+      TestUtils.assertResultSetEqual(
+          statement.executeQuery("select time, path from t where path = 'demo.page*'"),
+          "time,path,",
+          Collections.emptySet());
+      TestUtils.assertResultSetEqual(
+          statement.executeQuery("count devices from t where path = '*'"),
+          "count(devices),",
+          Collections.singleton("0,"));
+      statement.execute("update t set model = 'A' where path = '*'");
+      TestUtils.assertResultSetEqual(
+          statement.executeQuery("count devices from t where model = 'A'"),
+          "count(devices),",
+          Collections.singleton("0,"));
+      TestUtils.assertResultSetEqual(
+          statement.executeQuery("show devices from t where path = 'demo.page.*'"),
+          "path,site,model,",
+          Collections.singleton("demo.page.*,s1,null,"));
+
+      statement.execute("delete devices from t where path = '*'");
+      statement.execute("delete devices from t where path = 'demo.page.*'");
+      statement.execute("delete devices from t where path = 'demo.a*b'");
+      TestUtils.assertResultSetEqual(
+          statement.executeQuery("show devices from t"),
+          "path,site,model,",
+          new HashSet<>(
+              Arrays.asList("demo.page.a,s1,null,", "demo.page.b,s1,null,", "demo.aXb,s1,null,")));
     }
   }
 }

@@ -230,6 +230,32 @@ public class DeviceFilterUtilTest {
     Assert.assertEquals(0, visitor.getTargetChildrenIterationCount());
   }
 
+  @Test
+  public void testMatchPreciseValueWithAsteriskLiterally() {
+    // Issue 19423: an equality on a tag value must match only the device with exactly that value.
+    // A value starting or ending with "*" used to become a wildcard pattern node.
+    final TestNode root = new TestNode("root");
+    final TestNode db = new TestNode("db");
+    final TestNode table = new TestNode("table");
+    root.addChild(db);
+    db.addChild(table);
+    table.addChildren("demo.page.*", "demo.page.a", "demo.page.b", "demo.a*b", "demo.aXb");
+
+    Assert.assertEquals(
+        Collections.singletonList("demo.page.*"), matchSingleTag(root, "demo.page.*"));
+    Assert.assertEquals(Collections.singletonList("demo.a*b"), matchSingleTag(root, "demo.a*b"));
+    Assert.assertEquals(Collections.emptyList(), matchSingleTag(root, "demo.page*"));
+    Assert.assertEquals(Collections.emptyList(), matchSingleTag(root, "*b"));
+    Assert.assertEquals(Collections.emptyList(), matchSingleTag(root, "*"));
+    Assert.assertEquals(Collections.emptyList(), matchSingleTag(root, "**"));
+  }
+
+  private static List<String> matchSingleTag(final TestNode root, final String value) {
+    final List<PartialPath> patterns = convert(1, branch(precise(0, value)));
+    Assert.assertEquals(1, patterns.size());
+    return collect(new TestVisitor(root, (ExtendedPartialPath) patterns.get(0), null));
+  }
+
   private static ExtendedPartialPath createAdaptivePattern(final Set<String> values) {
     final ExtendedPartialPath pattern =
         new ExtendedPartialPath(new String[] {"root", "*", "*"}, true);
